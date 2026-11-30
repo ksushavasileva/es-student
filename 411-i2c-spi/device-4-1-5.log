@@ -1,0 +1,28 @@
+задание: 4.1.5
+проект: 411-i2c-spi
+устройство: 2e8a:000a
+серийный номер: 5303284740B3859C
+порт: COM9
+начало: 2026-12-01T10:00:00
+   0.000 --> help
+   0.012 <-- help
+   0.012 <-- help             list of commands
+   0.012 <-- i2c_write_reg    <address> <register> <value>
+   0.012 <-- i2c_read_reg     <address> <register>
+   0.012 <-- spi_write        <cs> <command> <value>
+   0.012 <-- spi_read         <cs> <command> [pause_us]
+   0.040 --> i2c_read_reg 0x76 0xD0
+   0.057 <-- i2c_read_reg 0x76 0xD0
+   0.057 <-- i2c: addr 0x76 reg 0xD0 value 0x60
+   0.090 --> spi_write 0x01 0x00 0x65
+   0.105 <-- spi_write 0x01 0x00 0x65
+   0.105 <-- spi: cs 0x01 command 0x00 sent 0x65
+   0.145 --> i2c_read_reg 0x42 0x01
+   0.162 <-- i2c_read_reg 0x42 0x01
+   0.162 <-- i2c: addr 0x42 reg 0x01 value 0x01
+   0.201 --> i2c_write_reg 0x42 0x01 0x00
+   0.218 <-- i2c_write_reg 0x42 0x01 0x00
+   0.218 <-- i2c: addr 0x42 reg 0x01 sent 0x00
+   0.256 --> spi_read 0x01 0x81 0x64
+   0.273 <-- spi_read 0x01 0x81 0x64
+   0.273 <-- spi: cs 0x01 command 0x81 value 0x00
