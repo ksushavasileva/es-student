@@ -1,0 +1,24 @@
+# SOFTWARE EMULATION - no Raspberry Pi Pico or BME280 hardware used
+# Date UTC: 2026-11-30T20:39:45+00:00
+--> help
+<-- help
+<-- help             list of commands
+<-- i2c_write_reg    <address> <register> <value>
+<-- i2c_read_reg     <address> <register>
+<-- spi_write        <cs> <command> <value>
+<-- spi_read         <cs> <command> [pause_us]
+--> i2c_read_reg 0x76 0xD0
+<-- i2c_read_reg 0x76 0xD0
+<-- i2c: addr 0x76 reg 0xD0 value 0x60
+--> i2c_write_reg 0x42 0x00 0x65
+<-- i2c_write_reg 0x42 0x00 0x65
+<-- i2c: addr 0x42 reg 0x00 sent 0x65
+--> i2c_read_reg 0x42 0x01
+<-- i2c_read_reg 0x42 0x01
+<-- i2c: addr 0x42 reg 0x01 value 0x01
+--> i2c_write_reg 0x42 0x01 0x00
+<-- i2c_write_reg 0x42 0x01 0x00
+<-- i2c: addr 0x42 reg 0x01 sent 0x00
+--> i2c_read_reg 0x42 0x01
+<-- i2c_read_reg 0x42 0x01
+<-- i2c: addr 0x42 reg 0x01 value 0x00
