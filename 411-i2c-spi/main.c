@@ -6,7 +6,11 @@
 static void slave_core(void)
 {
     slave_device_init();
-    while (1) slave_device_handle();
+
+    while (1)
+    {
+        slave_device_handle();
+    }
 }
 int main(void)
 {
