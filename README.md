@@ -41,3 +41,7 @@
 [![3.3.4 Приём блока](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-3-4.yml/badge.svg)](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-3-4.yml)
 
 [![3.3.5 Осциллограмма UART](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-3-5.yml/badge.svg)](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-3-5.yml)
+
+[![3.2.7 Запись звука](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-2-7.yml/badge.svg)](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-2-7.yml)
+
+![4.1.2](https://github.com/ksushavasileva/es-student/actions/workflows/check-4-1-2.yml/badge.svg)
