@@ -1,0 +1,16 @@
+задание: 4.1.4
+проект: 411-i2c-spi
+устройство: 2e8a:000a
+серийный номер: 5303284740B3859C
+порт: COM9
+начало: 2026-11-30T23:16:50
+   0.000 --> help
+   0.000 <-- help
+   0.000 <-- help             list of commands
+   0.000 <-- i2c_write_reg    <address> <register> <value>
+   0.000 <-- i2c_read_reg     <address> <register>
+   0.000 <-- spi_write        <cs> <command> <value>
+   0.000 <-- spi_read         <cs> <command> [pause_us]
+   0.000 --> i2c_read_reg 0x77 0xD0
+   0.016 <-- i2c_read_reg 0x77 0xD0
+   0.016 <-- error: i2c transfer
