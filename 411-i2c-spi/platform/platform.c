@@ -2,6 +2,7 @@
 #include "hardware/i2c.h"
 #include "pico/stdlib.h"
 #include "hardware/spi.h"
+#include "pico/multicore.h"
 enum { BUS_BAUD = 100000, I2C_TIMEOUT_US = 10000, SPI_CS_HOLD_US = 2 };
 static const uint spi_cs_pins[PLATFORM_SPI_CS_COUNT] = {16, 5};
 void platform_master_init(void)
@@ -57,4 +58,22 @@ uint8_t platform_spi_read(uint8_t cs, uint8_t command, uint8_t pause_us)
     busy_wait_us_32(SPI_CS_HOLD_US);
     gpio_put(spi_cs_pins[cs], 1);
     return value;
+}
+void platform_start_core1(void (*entry)(void))
+{
+    multicore_launch_core1(entry);
+}
+void platform_led_set(bool on)
+{
+    gpio_put(PICO_DEFAULT_LED_PIN, on);
+}
+uint32_t platform_time_ms(void)
+{
+    return to_ms_since_boot(get_absolute_time());
+}
+void platform_slave_init(void)
+{
+    gpio_init(PICO_DEFAULT_LED_PIN);
+    gpio_put(PICO_DEFAULT_LED_PIN, 0);
+    gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
 }
