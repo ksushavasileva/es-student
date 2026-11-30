@@ -6,6 +6,7 @@
 #include "api/api-commands.h"
 
 #include <errno.h>
+#include <math.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -281,6 +282,7 @@ static void print_dma_cap(const uint16_t *samples, uint32_t count, uint32_t time
            (double)((float)sum / (float)count));
 }
 
+static bool start_block(uint32_t count, block_task_callback_t callback);
 static void cmd_dma_cap(const command_t *command)
 {
     uint32_t count = 0;
@@ -292,8 +294,7 @@ static void cmd_dma_cap(const command_t *command)
         printf("error: N must be 1..8192\n");
         return;
     }
-    if (telemetry_task_get_state() == TELEMETRY_STATE_RUN ||
-        !block_task_start(count, print_dma_cap)) {
+    if (!start_block(count, print_dma_cap)) {
         printf("error: adc busy\n");
         return;
     }
@@ -564,8 +565,90 @@ static void cmd_reset_reason(const command_t *command)
            reset_by_watchdog ? "watchdog" : "other", (unsigned)restarts);
 }
 
+// 3.2.7 - MAX9814 microphone statistics. ADC samples remain in platform.
+#define MIC_DEFAULT_WINDOW_MS 100
+
+static void block_stats(const uint16_t *samples, uint32_t count,
+                        float *mean, float *rms, float *peak)
+{
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        sum += samples[i];
+    }
+    int32_t center = (int32_t)(sum / count);
+    uint64_t squares = 0;
+    uint32_t largest = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        int32_t deviation = (int32_t)samples[i] - center;
+        uint32_t size = (uint32_t)(deviation < 0 ? -deviation : deviation);
+        squares += (uint64_t)(deviation * deviation);
+        if (size > largest) largest = size;
+    }
+    *mean = (float)sum / (float)count;
+    *rms = sqrtf((float)squares / (float)count);
+    *peak = (float)largest;
+}
+
+static void print_mic_bias(const uint16_t *samples, uint32_t count, uint32_t time_us)
+{
+    (void)time_us;
+    if (!count) return;
+    float mean, rms, peak;
+    block_stats(samples, count, &mean, &rms, &peak);
+    printf("mic: bias %.3f V\n", (double)platform_adc_volts(mean));
+}
+
+static void print_mic_level(const uint16_t *samples, uint32_t count, uint32_t time_us)
+{
+    (void)time_us;
+    if (!count) return;
+    float mean, rms, peak;
+    block_stats(samples, count, &mean, &rms, &peak);
+    uint32_t window_ms = (uint32_t)(((uint64_t)count * 1000u) / PLATFORM_SAMPLE_RATE_HZ);
+    printf("mic: level %.1f mV rms, peak %.1f mV, %u ms\n",
+           (double)(platform_adc_volts(rms) * 1000.0f),
+           (double)(platform_adc_volts(peak) * 1000.0f),
+           (unsigned)window_ms);
+}
+
+// All microphone commands use the same asynchronous DMA block-task as dma_cap.
+static bool start_block(uint32_t count, block_task_callback_t callback)
+{
+    return telemetry_task_get_state() != TELEMETRY_STATE_RUN &&
+           block_task_start(count, callback);
+}
+
+static void cmd_mic_bias(const command_t *command)
+{
+    if (command->argc != 0) {
+        printf("error: usage mic_bias\n");
+        return;
+    }
+    if (!start_block(4410, print_mic_bias)) printf("error: adc busy\n");
+}
+
+static void cmd_mic_level(const command_t *command)
+{
+    uint32_t window_ms = MIC_DEFAULT_WINDOW_MS;
+    if (command->argc > 1 ||
+        (command->argc == 1 && !parse_u32(command->argv[0], &window_ms))) {
+        printf("error: usage mic_level [<ms>]\n");
+        return;
+    }
+    // 64-bit multiplication avoids overflowing for large user arguments.
+    uint64_t count = ((uint64_t)window_ms * PLATFORM_SAMPLE_RATE_HZ) / 1000u;
+    if (count == 0 || count > PLATFORM_BLOCK_MAX) {
+        printf("error: ms must be 1..185\n");
+        return;
+    }
+    if (!start_block((uint32_t)count, print_mic_level))
+        printf("error: adc busy\n");
+}
+
 const api_command_t api_commands[] =
 {
+    { "mic_bias", "microphone DC bias (100 ms)", cmd_mic_bias },
+    { "mic_level", "microphone level: mic_level [<ms>]", cmd_mic_level },
     { "wdt_enable", "enable watchdog: wdt_enable <timeout_ms>", cmd_wdt_enable },
     { "hang", "intentionally hang the superloop", cmd_hang },
     { "reset_reason", "reason for the previous reset", cmd_reset_reason },
