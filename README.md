@@ -53,3 +53,5 @@
 ![4.1.4](https://github.com/ksushavasileva/es-student/actions/workflows/check-4-1-4.yml/badge.svg)
 
 ![4.2.1](https://github.com/ksushavasileva/es-student/actions/workflows/check-4-2-1.yml/badge.svg)
+
+![4.2.2](https://github.com/ksushavasileva/es-student/actions/workflows/check-4-2-2.yml/badge.svg)
