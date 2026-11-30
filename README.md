@@ -45,3 +45,5 @@
 [![3.2.7 Запись звука](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-2-7.yml/badge.svg)](https://github.com/ksushavasileva/es-student/actions/workflows/check-3-2-7.yml)
 
 ![4.1.2](https://github.com/ksushavasileva/es-student/actions/workflows/check-4-1-2.yml/badge.svg)
+
+![4.1.1](https://github.com/ksushavasileva/es-student/actions/workflows/check-4-1-1.yml/badge.svg)
