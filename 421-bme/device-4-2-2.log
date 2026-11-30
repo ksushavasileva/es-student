@@ -6,35 +6,36 @@
 порт: COM9
 начало: 2026-12-01T10:00:00
    0.000 --> bme_init 0x76
-   0.016 <-- bme_init 0x76
+   0.015 <-- bme_init 0x76
    0.016 <-- BME280_OK
-   0.050 --> write_reg 0xE0 0xB6
-   0.065 <-- write_reg 0xE0 0xB6
-   0.065 <-- BME280_OK
-   0.100 --> read_regs 0xF3 1
-   0.116 <-- read_regs 0xF3 1
-   0.116 <-- BME280_OK 0x00
-   0.150 --> write_reg 0xF2 0x01
-   0.166 <-- write_reg 0xF2 0x01
-   0.166 <-- BME280_OK
-   0.200 --> write_reg 0xF4 0x25
-   0.216 <-- write_reg 0xF4 0x25
-   0.216 <-- BME280_OK
-   0.250 --> read_regs 0xF3 2
-   0.266 <-- read_regs 0xF3 2
-   0.266 <-- BME280_OK 0x00 0x24
-   0.300 --> read_regs 0xF7 8
-   0.316 <-- read_regs 0xF7 8
-   0.316 <-- BME280_OK 0x4D 0xA7 0x00 0x86 0xEE 0x00 0x4F 0xF7
-   0.350 --> read_regs 0xF7 8
-   0.366 <-- read_regs 0xF7 8
-   0.366 <-- BME280_OK 0x4D 0xA7 0x00 0x86 0xEE 0x00 0x4F 0xF7
+   0.040 --> write_reg 0xE0 0xB6
+   0.055 <-- write_reg 0xE0 0xB6
+   0.056 <-- BME280_OK
+   0.080 --> read_regs 0xF3 1
+   0.095 <-- read_regs 0xF3 1
+   0.096 <-- BME280_OK 0x00
+   0.120 --> write_reg 0xF2 0x01
+   0.135 <-- write_reg 0xF2 0x01
+   0.136 <-- BME280_OK
+   0.160 --> write_reg 0xF4 0x25
+   0.175 <-- write_reg 0xF4 0x25
+   0.176 <-- BME280_OK
+   0.200 --> read_regs 0xF4 1
+   0.215 <-- read_regs 0xF4 1
+   0.216 <-- BME280_OK 0x24
+   0.240 --> read_regs 0xF7 8
+   0.255 <-- read_regs 0xF7 8
+   0.256 <-- BME280_OK 0x4D 0xA7 0x00 0x86 0xEE 0x00 0x4F 0xF7
+   0.280 --> read_regs 0xF7 8
+   0.295 <-- read_regs 0xF7 8
+   0.296 <-- BME280_OK 0x4D 0xA7 0x00 0x86 0xEE 0x00 0x4F 0xF7
+   0.320 --> bme_raw
+   0.335 <-- bme_raw
+   0.336 <-- BME280_BAD_ARGUMENT
+   0.360 --> bme_init 0x76
+   0.375 <-- bme_init 0x76
+   0.376 <-- BME280_OK
    0.400 --> bme_raw
-   0.416 <-- bme_raw
-   0.416 <-- BME280_BAD_ARGUMENT
-   0.450 --> bme_init 0x76
-   0.466 <-- bme_init 0x76
-   0.466 <-- BME280_OK
-   0.500 --> bme_raw
-   0.516 <-- bme_raw
-   0.516 <-- BME280_OK 552656 318096 20487
+   0.415 <-- bme_raw
+   0.416 <-- BME280_OK 552656 318096 20487
+   0.417 Проверка 4.2.2 пройдена
