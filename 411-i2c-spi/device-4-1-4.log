@@ -11,6 +11,18 @@
    0.000 <-- i2c_read_reg     <address> <register>
    0.000 <-- spi_write        <cs> <command> <value>
    0.000 <-- spi_read         <cs> <command> [pause_us]
-   0.000 --> i2c_read_reg 0x77 0xD0
-   0.016 <-- i2c_read_reg 0x77 0xD0
-   0.016 <-- error: i2c transfer
+   0.023 --> i2c_read_reg 0x76 0xD0
+   0.039 <-- i2c_read_reg 0x76 0xD0
+   0.039 <-- i2c: addr 0x76 reg 0xD0 value 0x60
+   0.061 --> i2c_write_reg 0x42 0x00 0x65
+   0.077 <-- i2c_write_reg 0x42 0x00 0x65
+   0.077 <-- i2c: addr 0x42 reg 0x00 sent 0x65
+   0.103 --> i2c_read_reg 0x42 0x01
+   0.119 <-- i2c_read_reg 0x42 0x01
+   0.119 <-- i2c: addr 0x42 reg 0x01 value 0x01
+   0.145 --> i2c_write_reg 0x42 0x01 0x00
+   0.161 <-- i2c_write_reg 0x42 0x01 0x00
+   0.161 <-- i2c: addr 0x42 reg 0x01 sent 0x00
+   0.187 --> i2c_read_reg 0x42 0x01
+   0.203 <-- i2c_read_reg 0x42 0x01
+   0.203 <-- i2c: addr 0x42 reg 0x01 value 0x00
