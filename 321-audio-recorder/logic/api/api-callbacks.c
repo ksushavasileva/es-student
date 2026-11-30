@@ -281,6 +281,17 @@ static void print_dma_cap(const uint16_t *samples, uint32_t count, uint32_t time
            (double)((float)sum / (float)count));
 }
 
+// Common asynchronous block capture for DMA and microphone commands.
+static bool start_block(uint32_t count, block_task_callback_t callback)
+{
+    if (telemetry_task_get_state() == TELEMETRY_STATE_RUN ||
+        !block_task_start(count, callback)) {
+        printf("error: adc busy\n");
+        return false;
+    }
+    return true;
+}
+
 static void cmd_dma_cap(const command_t *command)
 {
     uint32_t count = 0;
@@ -292,11 +303,7 @@ static void cmd_dma_cap(const command_t *command)
         printf("error: N must be 1..8192\n");
         return;
     }
-    if (telemetry_task_get_state() == TELEMETRY_STATE_RUN ||
-        !block_task_start(count, print_dma_cap)) {
-        printf("error: adc busy\n");
-        return;
-    }
+    if (!start_block(count, print_dma_cap)) return;
     // Result is printed later, once DMA IRQ indicates that the block is ready.
 }
 
@@ -350,6 +357,102 @@ static void cmd_cap_dump(const command_t *command)
     }
 }
 
+
+// 3.2.7: sound statistics from a completed ADC DMA block.
+// This code deliberately uses block-task, not a blocking ADC read.
+#define MIC_DEFAULT_WINDOW_MS 100u
+
+static uint32_t mic_isqrt64(uint64_t n)
+{
+    uint64_t bit = (uint64_t)1 << 62;
+    uint64_t root = 0;
+    while (bit > n) bit >>= 2;
+    while (bit != 0) {
+        if (n >= root + bit) {
+            n -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint32_t)root;
+}
+
+static void block_stats(const uint16_t *samples, uint32_t count,
+                        float *mean, float *rms, float *peak)
+{
+    if (count == 0) {
+        *mean = *rms = *peak = 0.0f;
+        return;
+    }
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < count; ++i)
+        sum += samples[i];
+
+    int32_t center = (int32_t)((sum + count / 2u) / count);
+    uint64_t squares = 0;
+    uint32_t largest = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        int32_t delta = (int32_t)samples[i] - center;
+        uint32_t absolute = (uint32_t)(delta < 0 ? -delta : delta);
+        squares += (uint64_t)absolute * absolute;
+        if (absolute > largest) largest = absolute;
+    }
+    *mean = (float)sum / (float)count;
+    // Fixed-point square root: return RMS in ADC codes to 0.01 code.
+    uint32_t rms_x100 = mic_isqrt64((squares * 10000ULL) / count);
+    *rms = (float)rms_x100 / 100.0f;
+    *peak = (float)largest;
+}
+
+static void print_mic_bias(const uint16_t *samples, uint32_t count, uint32_t time_us)
+{
+    (void)time_us;
+    float mean, rms, peak;
+    block_stats(samples, count, &mean, &rms, &peak);
+    printf("mic: bias %.3f V\n", (double)platform_adc_volts(mean));
+}
+
+static void print_mic_level(const uint16_t *samples, uint32_t count, uint32_t time_us)
+{
+    (void)time_us;
+    float mean, rms, peak;
+    block_stats(samples, count, &mean, &rms, &peak);
+    uint32_t window_ms = (uint32_t)(((uint64_t)count * 1000u +
+                                  PLATFORM_SAMPLE_RATE_HZ / 2u) /
+                                  PLATFORM_SAMPLE_RATE_HZ);
+    printf("mic: level %.1f mV rms, peak %.1f mV, %u ms\n",
+           (double)(platform_adc_volts(rms) * 1000.0f),
+           (double)(platform_adc_volts(peak) * 1000.0f),
+           (unsigned)window_ms);
+}
+
+static void cmd_mic_bias(const command_t *command)
+{
+    if (command->argc != 0) {
+        printf("error: usage mic_bias\n");
+        return;
+    }
+    (void)start_block((PLATFORM_SAMPLE_RATE_HZ * MIC_DEFAULT_WINDOW_MS) / 1000u,
+                      print_mic_bias);
+}
+
+static void cmd_mic_level(const command_t *command)
+{
+    uint32_t ms = MIC_DEFAULT_WINDOW_MS;
+    if (command->argc > 1 ||
+        (command->argc == 1 && !parse_u32(command->argv[0], &ms))) {
+        printf("error: usage mic_level [<ms>]\n");
+        return;
+    }
+    uint64_t count = ((uint64_t)ms * PLATFORM_SAMPLE_RATE_HZ) / 1000u;
+    if (count == 0 || count > PLATFORM_BLOCK_MAX) {
+        printf("error: ms must be 1..185\n");
+        return;
+    }
+    (void)start_block((uint32_t)count, print_mic_level);
+}
 
 static void cmd_get_voltage(const command_t *command)
 {
@@ -582,6 +685,8 @@ const api_command_t api_commands[] =
     { "tm_start", "start telemetry: tm_start [<period_ms>]", cmd_tm_start },
     { "tm_stop", "stop telemetry", cmd_tm_stop },
     { "get_temp", "chip temperature, degrees Celsius", cmd_get_temp },
+    { "mic_bias", "mic DC offset in volts", cmd_mic_bias },
+    { "mic_level", "mic RMS and peak: mic_level [<ms>]", cmd_mic_level },
     { "get_voltage", "voltage on GP26, ADC input 0", cmd_get_voltage },
     {"info", "device passport", cmd_info},
     {"uptime", "time since reset", cmd_uptime},

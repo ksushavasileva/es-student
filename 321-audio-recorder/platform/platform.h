@@ -63,3 +63,6 @@ bool platform_watchdog_enable(uint32_t timeout_ms);
 void platform_watchdog_feed(void);
 // Last reboot cause and consecutive watchdog restarts.
 bool platform_watchdog_caused_reset(uint32_t *restarts);
+
+// 3.2.7 - convert a (possibly fractional) ADC code to volts.
+float platform_adc_volts(float code);

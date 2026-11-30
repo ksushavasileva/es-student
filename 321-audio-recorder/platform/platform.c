@@ -452,3 +452,9 @@ bool platform_watchdog_caused_reset(uint32_t *restarts)
         *restarts = watchdog_restarts;
     return watchdog_reset;
 }
+
+// 3.2.7 - shared conversion for microphone statistics.
+float platform_adc_volts(float code)
+{
+    return code * ADC_VREF_V / ADC_LEVELS;
+}
