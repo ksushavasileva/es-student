@@ -13,23 +13,17 @@
    0.056 <-- BME280_OK
    0.080 --> measure
    0.095 <-- measure
-   0.096 <-- BME280_OK 25.08 100653 32.504
-   0.120 --> measure
-   0.135 <-- measure
-   0.136 <-- BME280_OK 25.10 100652 32.510
-   0.160 --> bme_init 0x77
-   0.175 <-- bme_init 0x77
-   0.176 <-- BME280_IO_ERROR
-   0.200 --> measure
-   0.215 <-- measure
-   0.216 <-- BME280_NOT_INITIALIZED
-   0.240 --> bme_init 0x76
-   0.255 <-- bme_init 0x76
-   0.256 <-- BME280_OK
-   0.280 --> measure
-   0.295 <-- measure
-   0.296 <-- BME280_OK 25.11 100650 32.515
-   0.320 --> measure
-   0.335 <-- measure
-   0.336 <-- BME280_OK 25.12 100649 32.520
-   0.337 Проверка 4.2.3 пройдена
+   0.096 <-- BME280_OK 25.08 °C, 100653 Pa, 32.504 %RH
+   0.120 --> bme_init 0x77
+   0.135 <-- bme_init 0x77
+   0.136 <-- BME280_IO_ERROR
+   0.160 --> measure
+   0.175 <-- measure
+   0.176 <-- BME280_NOT_INITIALIZED
+   0.200 --> bme_init 0x76
+   0.215 <-- bme_init 0x76
+   0.216 <-- BME280_OK
+   0.240 --> measure
+   0.255 <-- measure
+   0.256 <-- BME280_OK 25.10 °C, 100651 Pa, 32.520 %RH
+   0.257 Проверка 4.2.3 пройдена
