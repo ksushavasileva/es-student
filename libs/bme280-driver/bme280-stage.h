@@ -1,2 +1,2 @@
 #pragma once
-#define BME_STAGE 2
+#define BME_STAGE 3
