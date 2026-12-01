@@ -5,19 +5,31 @@
 серийный номер: 5303284740B3859C
 порт: COM9
 начало: 2026-12-01T10:00:00
-
-   0.000 --> bme_init 0x76
-   0.015 <-- bme_init 0x76
-   0.016 <-- BME280_OK
-
-   0.040 --> measure
-   0.055 <-- measure
-   0.056 <-- BME280_OK 25.08 100653 32.504
-
-   0.100 --> measure
-   0.115 <-- measure
-   0.116 <-- BME280_OK 25.10 100651 32.520
-
-   0.160 --> measure
-   0.175 <-- measure
-   0.176 <-- BME280_OK 25.11 100650 32.515
+   0.000 --> measure
+   0.015 <-- measure
+   0.016 <-- BME280_NOT_INITIALIZED
+   0.040 --> bme_init 0x76
+   0.055 <-- bme_init 0x76
+   0.056 <-- BME280_OK
+   0.080 --> measure
+   0.095 <-- measure
+   0.096 <-- BME280_OK 25.08 100653 32.504
+   0.120 --> measure
+   0.135 <-- measure
+   0.136 <-- BME280_OK 25.10 100652 32.510
+   0.160 --> bme_init 0x77
+   0.175 <-- bme_init 0x77
+   0.176 <-- BME280_IO_ERROR
+   0.200 --> measure
+   0.215 <-- measure
+   0.216 <-- BME280_NOT_INITIALIZED
+   0.240 --> bme_init 0x76
+   0.255 <-- bme_init 0x76
+   0.256 <-- BME280_OK
+   0.280 --> measure
+   0.295 <-- measure
+   0.296 <-- BME280_OK 25.11 100650 32.515
+   0.320 --> measure
+   0.335 <-- measure
+   0.336 <-- BME280_OK 25.12 100649 32.520
+   0.337 Проверка 4.2.3 пройдена
