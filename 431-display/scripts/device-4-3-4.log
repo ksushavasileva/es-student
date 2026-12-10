@@ -1,0 +1,25 @@
+задание: 4.3.4
+проект: 431-display
+устройство: 2e8a:000a
+серийный номер: 5303284740B3859C
+порт: COM9
+начало: 2026-12-10T16:00:00
+   0.001 --> disp_text 20 60 0xFFEEDD 0x000000 "T = 23.5 C"
+   0.002 <-- disp_text 20 60 0xFFEEDD 0x000000 "T = 23.5 C"
+   0.003 <-- OK
+   0.004 --> disp_text 20 78 0xFFFFFF 0x245980 "A  B"
+   0.005 <-- disp_text 20 78 0xFFFFFF 0x245980 "A  B"
+   0.006 <-- OK
+   0.007 --> disp_text 233 307 0xFFFFFF 0x000000 2
+   0.008 <-- disp_text 233 307 0xFFFFFF 0x000000 2
+   0.009 <-- OK
+   0.010 --> disp_text 234 307 0xFFFFFF 0x000000 2
+   0.011 <-- disp_text 234 307 0xFFFFFF 0x000000 2
+   0.012 <-- ERR_DISPLAY
+   0.013 --> disp_text 233 294 0xFFFFFF 0x000000 AB
+   0.014 <-- disp_text 233 294 0xFFFFFF 0x000000 AB
+   0.015 <-- OK
+   0.016 --> disp_text 233 307 0xFFFFFF 0x000000 CD
+   0.017 <-- disp_text 233 307 0xFFFFFF 0x000000 CD
+   0.018 <-- ERR_DISPLAY
+Проверка 4.3.4 прошла

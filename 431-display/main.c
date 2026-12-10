@@ -1,396 +1,175 @@
-// 4.3.3 ILI9341 geometry firmware for Raspberry Pi Pico (RP2040).
-// Standalone implementation compatible with the 4.3.1 starter CMakeLists.txt.
-// Wiring: SPI0 RX GP16, CS GP17, SCK GP18, TX GP19, DC GP20, RST GP21, LED GP22.
+// 4.3.4 ILI9341 display with 7x13 raster text, Raspberry Pi Pico RP2040.
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-
+#include <limits.h>
 #include "pico/stdlib.h"
 #include "hardware/spi.h"
+#define DW 240u
+#define DH 320u
+#define FONT_W 7u
+#define FONT_H 13u
+#define CHUNK 64u
+#define MAX_LINE 127u
+#define MAX_ARGC 8u
+#define P_MISO 16
+#define P_CS 17
+#define P_SCK 18
+#define P_MOSI 19
+#define P_DC 20
+#define P_RST 21
+#define P_LED 22
 
-#define DISPLAY_WIDTH  240u
-#define DISPLAY_HEIGHT 320u
-#define SPI_BAUD       10000000u
-#define CHUNK_PIXELS   64u
-
-enum {
-    PIN_MISO = 16, PIN_CS = 17, PIN_SCK = 18, PIN_MOSI = 19,
-    PIN_DC = 20, PIN_RESET = 21, PIN_BACKLIGHT = 22
+typedef uint32_t color_t;
+typedef struct { void *context; uint16_t width,height; bool (*write)(void*,uint16_t,uint16_t,uint16_t,uint16_t,const color_t*); bool (*fill)(void*,uint16_t,uint16_t,uint16_t,uint16_t,color_t); } display_t;
+static void cs(bool active){gpio_put(P_CS,!active);}
+static void dc(bool data){gpio_put(P_DC,data);}
+static bool begin(uint8_t command){cs(true);dc(false);if(spi_write_blocking(spi0,&command,1)!=1){cs(false);return false;}dc(true);return true;}
+static bool send(const uint8_t *p,size_t n){return !n || (p && spi_write_blocking(spi0,p,n)==(int)n);}
+static void end(void){cs(false);}
+static bool cmd(uint8_t c,const uint8_t *p,size_t n){if(!begin(c))return false;bool ok=send(p,n);end();return ok;}
+static bool read_cmd(uint8_t c,uint8_t *p,size_t n){if(!p||!n||!begin(c))return false;bool ok=spi_read_blocking(spi0,0,p,n)==(int)n;end();return ok;}
+static bool bus_test(void){uint8_t orig=0,v=0;if(!read_cmd(0x0B,&orig,1))return false;const uint8_t p[]={0x48,0xA8};bool ok=true;for(int i=0;i<2;++i){if(!cmd(0x36,p+i,1)||!read_cmd(0x0B,&v,1)||v!=p[i]){ok=false;break;}}bool restore=cmd(0x36,&orig,1)&&read_cmd(0x0B,&v,1)&&v==orig;return ok&&restore;}
+static bool read_id(uint16_t *id){uint8_t b[4];if(!id||!read_cmd(0xD3,b,4))return false;*id=((uint16_t)b[2]<<8)|b[3];return *id&&*id!=0xffff;}
+static bool panel_start(void){gpio_put(P_LED,0);gpio_put(P_RST,1);sleep_ms(10);gpio_put(P_RST,0);sleep_ms(20);gpio_put(P_RST,1);sleep_ms(150);if(!cmd(0x11,NULL,0))return false;sleep_ms(120);uint8_t pf=0x55,madctl=0x48;if(!cmd(0x3A,&pf,1)||!cmd(0x36,&madctl,1)||!cmd(0x29,NULL,0))return false;sleep_ms(20);gpio_put(P_LED,1);return true;}
+static bool inside(uint16_t x,uint16_t y,uint16_t w,uint16_t h){return w&&h&&x<DW&&y<DH&&(uint32_t)x+w<=DW&&(uint32_t)y+h<=DH;}
+static uint16_t rgb565(color_t c){return (uint16_t)(((c>>19)&31u)<<11|((c>>10)&63u)<<5|((c>>3)&31u));}
+static bool window(uint16_t x,uint16_t y,uint16_t w,uint16_t h){uint16_t ex=x+w-1,ey=y+h-1;uint8_t col[4]={x>>8,x,ex>>8,ex},row[4]={y>>8,y,ey>>8,ey};return cmd(0x2A,col,4)&&cmd(0x2B,row,4);}
+static bool area(void *context,uint16_t x,uint16_t y,uint16_t w,uint16_t h,const color_t *pixels,color_t color,bool fill){(void)context;if(!inside(x,y,w,h)||(!fill&&!pixels)||!window(x,y,w,h)||!begin(0x2C))return false;uint8_t b[CHUNK*2];uint32_t total=(uint32_t)w*h;if(fill){uint16_t c=rgb565(color);for(unsigned i=0;i<CHUNK;++i){b[i*2]=c>>8;b[i*2+1]=c;}}bool ok=true;for(uint32_t off=0;off<total;){uint32_t n=total-off;if(n>CHUNK)n=CHUNK;if(!fill)for(uint32_t i=0;i<n;++i){uint16_t c=rgb565(pixels[off+i]);b[i*2]=c>>8;b[i*2+1]=c;}if(!send(b,n*2)){ok=false;break;}off+=n;}end();return ok;}
+static bool display_write(void *ctx,uint16_t x,uint16_t y,uint16_t w,uint16_t h,const color_t *p){return area(ctx,x,y,w,h,p,0,false);}
+static bool display_fill(void *ctx,uint16_t x,uint16_t y,uint16_t w,uint16_t h,color_t c){return area(ctx,x,y,w,h,NULL,c,true);}
+static display_t display={.context=NULL,.width=DW,.height=DH,.write=display_write,.fill=display_fill};
+static bool screen(color_t c){return display.fill(display.context,0,0,DW,DH,c);}
+static bool bands(void){return display.fill(NULL,0,0,80,DH,0xFF0000)&&display.fill(NULL,80,0,80,DH,0x00FF00)&&display.fill(NULL,160,0,80,DH,0x0000FF);}
+static bool frect(uint16_t x,uint16_t y,uint16_t w,uint16_t h,color_t c){return inside(x,y,w,h)&&display.fill(NULL,x,y,w,h,c);}
+static bool px(uint16_t x,uint16_t y,color_t c){return frect(x,y,1,1,c);}
+static bool line(uint16_t x0,uint16_t y0,uint16_t x1,uint16_t y1,color_t c){if(!inside(x0,y0,1,1)||!inside(x1,y1,1,1))return false;int32_t x=x0,y=y0,dx=abs((int)x1-(int)x0),dy=abs((int)y1-(int)y0),sx=x0<x1?1:-1,sy=y0<y1?1:-1,err=dx-dy;for(;;){if(!px(x,y,c))return false;if(x==x1&&y==y1)return true;int32_t d=2*err;if(d>-dy){err-=dy;x+=sx;}if(d<dx){err+=dx;y+=sy;}}}
+static bool rect(uint16_t x,uint16_t y,uint16_t w,uint16_t h,color_t c){if(!inside(x,y,w,h))return false;if(w==1||h==1)return frect(x,y,w,h,c);if(!frect(x,y,w,1,c)||!frect(x,y+h-1,w,1,c))return false;return h==2||(frect(x,y+1,1,h-2,c)&&frect(x+w-1,y+1,1,h-2,c));}
+static bool color_parse(const char *s,color_t *c){if(!s||!c||strlen(s)!=8||s[0]!='0'||(s[1]!='x'&&s[1]!='X'))return false;for(int i=2;i<8;++i)if(!isxdigit((unsigned char)s[i]))return false;*c=(color_t)strtoul(s+2,NULL,16);return true;}
+static bool coord(const char *s,uint16_t *v){if(!s||!*s||!v)return false;uint32_t n=0;for(;*s;++s){if(*s<'0'||*s>'9')return false;n=n*10u+(*s-'0');if(n>UINT16_MAX)return false;}*v=(uint16_t)n;return true;}
+// Bitmap rows are seven bits wide; one glyph occupies exactly 7x13 pixels.
+// Glyph rasters derived from DejaVu Sans Mono (Bitstream Vera / DejaVu font license).
+// Typeface copyright (c) 2003 by Bitstream, Inc.; DejaVu changes (c) DejaVu authors.
+// Fonts may be redistributed under their permissive license; no font binary is distributed.
+static const uint8_t glyphs[95][13] = {
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 32
+    {0x00, 0x00, 0x00, 0x18, 0x18, 0x18, 0x18, 0x08, 0x00, 0x18, 0x00, 0x00, 0x00}, // ASCII 33
+    {0x00, 0x00, 0x00, 0x18, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 34
+    {0x00, 0x00, 0x00, 0x14, 0x14, 0x3E, 0x10, 0x7E, 0x28, 0x28, 0x00, 0x00, 0x00}, // ASCII 35
+    {0x00, 0x00, 0x00, 0x3C, 0x20, 0x38, 0x0C, 0x04, 0x3C, 0x00, 0x00, 0x00, 0x00}, // ASCII 36
+    {0x00, 0x00, 0x00, 0x30, 0x50, 0x34, 0x18, 0x2C, 0x0A, 0x0C, 0x00, 0x00, 0x00}, // ASCII 37
+    {0x00, 0x00, 0x00, 0x18, 0x20, 0x30, 0x3A, 0x4E, 0x64, 0x3E, 0x00, 0x00, 0x00}, // ASCII 38
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 39
+    {0x00, 0x00, 0x08, 0x08, 0x10, 0x10, 0x10, 0x10, 0x10, 0x08, 0x08, 0x00, 0x00}, // ASCII 40
+    {0x00, 0x00, 0x10, 0x10, 0x08, 0x08, 0x08, 0x08, 0x08, 0x10, 0x10, 0x00, 0x00}, // ASCII 41
+    {0x00, 0x00, 0x00, 0x24, 0x18, 0x18, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 42
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 43
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 44
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 45
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 46
+    {0x00, 0x00, 0x04, 0x04, 0x08, 0x08, 0x10, 0x10, 0x20, 0x20, 0x00, 0x00, 0x00}, // ASCII 47
+    {0x00, 0x00, 0x00, 0x18, 0x24, 0x24, 0x3C, 0x24, 0x24, 0x18, 0x00, 0x00, 0x00}, // ASCII 48
+    {0x00, 0x00, 0x00, 0x38, 0x08, 0x08, 0x08, 0x08, 0x08, 0x3C, 0x00, 0x00, 0x00}, // ASCII 49
+    {0x00, 0x00, 0x00, 0x38, 0x24, 0x04, 0x08, 0x10, 0x20, 0x3C, 0x00, 0x00, 0x00}, // ASCII 50
+    {0x00, 0x00, 0x00, 0x38, 0x24, 0x04, 0x18, 0x04, 0x04, 0x3C, 0x00, 0x00, 0x00}, // ASCII 51
+    {0x00, 0x00, 0x00, 0x0C, 0x1C, 0x04, 0x24, 0x7E, 0x04, 0x04, 0x00, 0x00, 0x00}, // ASCII 52
+    {0x00, 0x00, 0x00, 0x3C, 0x20, 0x38, 0x04, 0x04, 0x04, 0x38, 0x00, 0x00, 0x00}, // ASCII 53
+    {0x00, 0x00, 0x00, 0x1C, 0x20, 0x20, 0x3C, 0x24, 0x24, 0x1C, 0x00, 0x00, 0x00}, // ASCII 54
+    {0x00, 0x00, 0x00, 0x3C, 0x04, 0x0C, 0x08, 0x08, 0x10, 0x10, 0x00, 0x00, 0x00}, // ASCII 55
+    {0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x1C, 0x24, 0x24, 0x3C, 0x00, 0x00, 0x00}, // ASCII 56
+    {0x00, 0x00, 0x00, 0x38, 0x24, 0x24, 0x3C, 0x04, 0x04, 0x38, 0x00, 0x00, 0x00}, // ASCII 57
+    {0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00}, // ASCII 58
+    {0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x18, 0x18, 0x10, 0x00, 0x00, 0x00}, // ASCII 59
+    {0x00, 0x00, 0x00, 0x06, 0x18, 0x60, 0x18, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 60
+    {0x00, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 61
+    {0x00, 0x00, 0x00, 0x60, 0x18, 0x06, 0x18, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 62
+    {0x00, 0x00, 0x00, 0x3C, 0x04, 0x0C, 0x08, 0x10, 0x00, 0x10, 0x00, 0x00, 0x00}, // ASCII 63
+    {0x00, 0x00, 0x1C, 0x22, 0x4E, 0x52, 0x52, 0x52, 0x4E, 0x20, 0x1C, 0x00, 0x00}, // ASCII 64
+    {0x00, 0x00, 0x00, 0x18, 0x18, 0x10, 0x24, 0x3C, 0x24, 0x42, 0x00, 0x00, 0x00}, // ASCII 65
+    {0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x3C, 0x24, 0x26, 0x3C, 0x00, 0x00, 0x00}, // ASCII 66
+    {0x00, 0x00, 0x00, 0x1C, 0x20, 0x20, 0x20, 0x20, 0x20, 0x1C, 0x00, 0x00, 0x00}, // ASCII 67
+    {0x00, 0x00, 0x00, 0x38, 0x24, 0x24, 0x24, 0x24, 0x24, 0x38, 0x00, 0x00, 0x00}, // ASCII 68
+    {0x00, 0x00, 0x00, 0x3C, 0x20, 0x20, 0x3C, 0x20, 0x20, 0x3C, 0x00, 0x00, 0x00}, // ASCII 69
+    {0x00, 0x00, 0x00, 0x3E, 0x20, 0x20, 0x3C, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00}, // ASCII 70
+    {0x00, 0x00, 0x00, 0x1C, 0x20, 0x20, 0x6C, 0x24, 0x24, 0x1C, 0x00, 0x00, 0x00}, // ASCII 71
+    {0x00, 0x00, 0x00, 0x24, 0x24, 0x24, 0x3C, 0x24, 0x24, 0x24, 0x00, 0x00, 0x00}, // ASCII 72
+    {0x00, 0x00, 0x00, 0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00, 0x00, 0x00}, // ASCII 73
+    {0x00, 0x00, 0x00, 0x1C, 0x04, 0x04, 0x04, 0x04, 0x0C, 0x38, 0x00, 0x00, 0x00}, // ASCII 74
+    {0x00, 0x00, 0x00, 0x24, 0x28, 0x38, 0x38, 0x28, 0x24, 0x26, 0x00, 0x00, 0x00}, // ASCII 75
+    {0x00, 0x00, 0x00, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x3E, 0x00, 0x00, 0x00}, // ASCII 76
+    {0x00, 0x00, 0x00, 0x66, 0x66, 0x5A, 0x5A, 0x42, 0x42, 0x42, 0x00, 0x00, 0x00}, // ASCII 77
+    {0x00, 0x00, 0x00, 0x24, 0x34, 0x34, 0x24, 0x2C, 0x2C, 0x24, 0x00, 0x00, 0x00}, // ASCII 78
+    {0x00, 0x00, 0x00, 0x18, 0x24, 0x24, 0x24, 0x24, 0x24, 0x18, 0x00, 0x00, 0x00}, // ASCII 79
+    {0x00, 0x00, 0x00, 0x3C, 0x26, 0x26, 0x3C, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00}, // ASCII 80
+    {0x00, 0x00, 0x18, 0x24, 0x24, 0x24, 0x24, 0x24, 0x1C, 0x04, 0x00, 0x00, 0x00}, // ASCII 81
+    {0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x38, 0x24, 0x24, 0x22, 0x00, 0x00, 0x00}, // ASCII 82
+    {0x00, 0x00, 0x00, 0x38, 0x24, 0x20, 0x18, 0x04, 0x24, 0x3C, 0x00, 0x00, 0x00}, // ASCII 83
+    {0x00, 0x00, 0x00, 0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x00, 0x00}, // ASCII 84
+    {0x00, 0x00, 0x00, 0x24, 0x24, 0x24, 0x24, 0x24, 0x24, 0x3C, 0x00, 0x00, 0x00}, // ASCII 85
+    {0x00, 0x00, 0x00, 0x42, 0x24, 0x24, 0x24, 0x18, 0x18, 0x18, 0x00, 0x00, 0x00}, // ASCII 86
+    {0x00, 0x00, 0x00, 0x42, 0x42, 0x5A, 0x5A, 0x3C, 0x24, 0x24, 0x00, 0x00, 0x00}, // ASCII 87
+    {0x00, 0x00, 0x00, 0x26, 0x24, 0x18, 0x18, 0x18, 0x24, 0x62, 0x00, 0x00, 0x00}, // ASCII 88
+    {0x00, 0x00, 0x00, 0x66, 0x24, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x00, 0x00}, // ASCII 89
+    {0x00, 0x00, 0x00, 0x3E, 0x04, 0x08, 0x08, 0x10, 0x20, 0x3E, 0x00, 0x00, 0x00}, // ASCII 90
+    {0x00, 0x00, 0x18, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x18, 0x00, 0x00}, // ASCII 91
+    {0x00, 0x00, 0x20, 0x20, 0x10, 0x10, 0x08, 0x08, 0x04, 0x04, 0x00, 0x00, 0x00}, // ASCII 92
+    {0x00, 0x00, 0x18, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x18, 0x00, 0x00}, // ASCII 93
+    {0x00, 0x00, 0x00, 0x18, 0x3C, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 94
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 95
+    {0x00, 0x00, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 96
+    {0x00, 0x00, 0x00, 0x00, 0x3C, 0x04, 0x3C, 0x24, 0x3C, 0x00, 0x00, 0x00, 0x00}, // ASCII 97
+    {0x00, 0x00, 0x20, 0x20, 0x20, 0x3C, 0x24, 0x24, 0x24, 0x3C, 0x00, 0x00, 0x00}, // ASCII 98
+    {0x00, 0x00, 0x00, 0x00, 0x1C, 0x20, 0x20, 0x20, 0x1C, 0x00, 0x00, 0x00, 0x00}, // ASCII 99
+    {0x00, 0x00, 0x04, 0x04, 0x04, 0x3C, 0x24, 0x24, 0x24, 0x3C, 0x00, 0x00, 0x00}, // ASCII 100
+    {0x00, 0x00, 0x00, 0x00, 0x1C, 0x24, 0x3C, 0x20, 0x1C, 0x00, 0x00, 0x00, 0x00}, // ASCII 101
+    {0x00, 0x00, 0x0C, 0x18, 0x10, 0x3C, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00}, // ASCII 102
+    {0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x24, 0x3C, 0x04, 0x38, 0x00, 0x00, 0x00}, // ASCII 103
+    {0x00, 0x00, 0x20, 0x20, 0x20, 0x3C, 0x24, 0x24, 0x24, 0x24, 0x00, 0x00, 0x00}, // ASCII 104
+    {0x00, 0x00, 0x08, 0x00, 0x00, 0x38, 0x08, 0x08, 0x08, 0x3C, 0x00, 0x00, 0x00}, // ASCII 105
+    {0x00, 0x08, 0x00, 0x00, 0x38, 0x08, 0x08, 0x08, 0x08, 0x08, 0x30, 0x00, 0x00}, // ASCII 106
+    {0x00, 0x00, 0x20, 0x20, 0x20, 0x24, 0x28, 0x38, 0x24, 0x26, 0x00, 0x00, 0x00}, // ASCII 107
+    {0x00, 0x00, 0x30, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x0C, 0x00, 0x00, 0x00}, // ASCII 108
+    {0x00, 0x00, 0x00, 0x00, 0x7C, 0x7A, 0x4A, 0x4A, 0x4A, 0x00, 0x00, 0x00, 0x00}, // ASCII 109
+    {0x00, 0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x24, 0x24, 0x00, 0x00, 0x00, 0x00}, // ASCII 110
+    {0x00, 0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x24, 0x3C, 0x00, 0x00, 0x00, 0x00}, // ASCII 111
+    {0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x24, 0x3C, 0x20, 0x20, 0x00, 0x00, 0x00}, // ASCII 112
+    {0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x24, 0x3C, 0x04, 0x04, 0x00, 0x00, 0x00}, // ASCII 113
+    {0x00, 0x00, 0x00, 0x00, 0x1E, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00}, // ASCII 114
+    {0x00, 0x00, 0x00, 0x00, 0x3C, 0x20, 0x18, 0x04, 0x3C, 0x00, 0x00, 0x00, 0x00}, // ASCII 115
+    {0x00, 0x00, 0x00, 0x10, 0x10, 0x3C, 0x10, 0x10, 0x10, 0x1C, 0x00, 0x00, 0x00}, // ASCII 116
+    {0x00, 0x00, 0x00, 0x00, 0x24, 0x24, 0x24, 0x24, 0x3C, 0x00, 0x00, 0x00, 0x00}, // ASCII 117
+    {0x00, 0x00, 0x00, 0x00, 0x24, 0x24, 0x24, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00}, // ASCII 118
+    {0x00, 0x00, 0x00, 0x00, 0x42, 0x42, 0x3C, 0x3C, 0x24, 0x00, 0x00, 0x00, 0x00}, // ASCII 119
+    {0x00, 0x00, 0x00, 0x00, 0x24, 0x18, 0x18, 0x18, 0x24, 0x00, 0x00, 0x00, 0x00}, // ASCII 120
+    {0x00, 0x00, 0x00, 0x24, 0x24, 0x14, 0x18, 0x18, 0x10, 0x30, 0x00, 0x00, 0x00}, // ASCII 121
+    {0x00, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00}, // ASCII 122
+    {0x00, 0x00, 0x0C, 0x08, 0x08, 0x10, 0x30, 0x10, 0x08, 0x08, 0x0C, 0x00, 0x00}, // ASCII 123
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 124
+    {0x00, 0x00, 0x30, 0x10, 0x10, 0x08, 0x0C, 0x08, 0x10, 0x10, 0x30, 0x00, 0x00}, // ASCII 125
+    {0x00, 0x00, 0x00, 0x00, 0x30, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ASCII 126
 };
-
-typedef uint32_t display_color_t; // RGB888, 0xRRGGBB
-
-typedef struct {
-    void *context;
-    uint16_t width;
-    uint16_t height;
-    bool (*write)(void *, uint16_t, uint16_t, uint16_t, uint16_t, const display_color_t *);
-    bool (*fill)(void *, uint16_t, uint16_t, uint16_t, uint16_t, display_color_t);
-} display_t;
-
-static inline void cs(bool active) { gpio_put(PIN_CS, !active); }
-static inline void dc(bool data) { gpio_put(PIN_DC, data); }
-
-static bool bus_start(uint8_t command) {
-    cs(true);
-    dc(false);
-    if (spi_write_blocking(spi0, &command, 1) != 1) {
-        cs(false);
-        return false;
-    }
-    dc(true);
-    return true;
+static bool draw_glyph(uint16_t x,uint16_t y,unsigned char ch,color_t fg,color_t bg){if(ch<32||ch>126||!inside(x,y,FONT_W,FONT_H))return false;color_t p[FONT_W*FONT_H];for(unsigned r=0;r<FONT_H;++r){uint8_t bits=glyphs[ch-32][r];for(unsigned k=0;k<FONT_W;++k)p[r*FONT_W+k]=(bits&(1u<<(6-k)))?fg:bg;}return display.write(display.context,x,y,FONT_W,FONT_H,p);}
+// First glyph must fit; later glyphs wrap to the original x. If bottom is reached,
+// render the portion that fits and report ERR_DISPLAY (no truncated glyphs).
+static bool text_draw(uint16_t x,uint16_t y,color_t fg,color_t bg,const char *s){if(!s||!*s||!inside(x,y,FONT_W,FONT_H))return false;uint32_t cx=x,cy=y;for(const unsigned char *p=(const unsigned char*)s;*p;++p){if(*p<32||*p>126)return false;if(cx+FONT_W>DW){cx=x;cy+=FONT_H;}if(cy+FONT_H>DH)return false;if(!draw_glyph(cx,cy,*p,fg,bg))return false;cx+=FONT_W;}return true;}
+static bool intro(void){return frect(10,32,220,32,0x000000)&&text_draw(20,35,0xFFFFFF,0x000000,"es-book")&&text_draw(20,48,0xFFFFFF,0x000000,"Embedded Systems");}
+// Parse a whole line (up to 127 bytes), preserving spaces inside quoted strings.
+// A quoted token can contain escaped double quotes and backslashes.
+static int tokenize(char *s,char **argv,unsigned *argc){*argc=0;char *r=s,*w=s;while(*r){while(*r==' '||*r=='\t')++r;if(!*r)break;if(*argc==MAX_ARGC)return 1;argv[(*argc)++]=w;if(*r=='"'){++r;bool closed=false;while(*r){if(*r=='"'){++r;closed=true;break;}if(*r=='\\'&&(r[1]=='"'||r[1]=='\\'))++r;*w++=*r++;}if(!closed||(*r&&*r!=' '&&*r!='\t'))return -1;}else{while(*r&&*r!=' '&&*r!='\t'){if(*r=='"')return -1;*w++=*r++;}}bool more=*r!=0;*w++=0;if(more)++r;}return 0;}
+static void handle(char *input){char *a[MAX_ARGC];unsigned n=0;int parsed=tokenize(input,a,&n);if(parsed){puts(parsed==1?"error: command longer than 127 characters or 8 arguments":"ERR_ARGS");return;}if(!n)return;const char *name=a[0];uint16_t p[4]={0};color_t c=0,fg=0,bg=0;
+if(!strcmp(name,"version")){puts(n==1?"OK 431-display":"ERR_ARGS");}
+else if(!strcmp(name,"disp_size")){if(n!=1)puts("ERR_ARGS");else printf("OK %u %u\n",DW,DH);}
+else if(!strcmp(name,"disp_screen")){if(n!=2||!color_parse(a[1],&c))puts("ERR_ARGS");else puts(screen(c)?"OK":"ERR_DISPLAY");}
+else if(!strcmp(name,"disp_backlight")){if(n!=2||(strcmp(a[1],"0")&&strcmp(a[1],"1")))puts("ERR_ARGS");else{gpio_put(P_LED,a[1][0]=='1');puts("OK");}}
+else if(!strcmp(name,"disp_test_bus")){if(n!=1)puts("ERR_ARGS");else puts(bus_test()?"OK MADCTL 0x48 0xA8 RESTORED":"ERR_DISPLAY");}
+else if(!strcmp(name,"disp_id")){uint16_t id;if(n!=1)puts("ERR_ARGS");else if(read_id(&id))printf("OK ID 0x%04X\n",id);else puts("ERR_DISPLAY");}
+else if(!strcmp(name,"disp_px")){if(n!=4||!coord(a[1],&p[0])||!coord(a[2],&p[1])||!color_parse(a[3],&c))puts("ERR_ARGS");else puts(px(p[0],p[1],c)?"OK":"ERR_DISPLAY");}
+else if(!strcmp(name,"disp_line")||!strcmp(name,"disp_rect")||!strcmp(name,"disp_frect")){bool good=n==6;for(int i=0;i<4&&good;++i)good=coord(a[i+1],&p[i]);if(good)good=color_parse(a[5],&c);if(!good)puts("ERR_ARGS");else {bool ok=!strcmp(name,"disp_line")?line(p[0],p[1],p[2],p[3],c):!strcmp(name,"disp_rect")?rect(p[0],p[1],p[2],p[3],c):frect(p[0],p[1],p[2],p[3],c);puts(ok?"OK":"ERR_DISPLAY");}}
+else if(!strcmp(name,"disp_text")){bool good=n==6&&coord(a[1],&p[0])&&coord(a[2],&p[1])&&color_parse(a[3],&fg)&&color_parse(a[4],&bg);if(!good||!a[5][0])puts("ERR_ARGS");else puts(text_draw(p[0],p[1],fg,bg,a[5])?"OK":"ERR_DISPLAY");}
+else if(!strcmp(name,"help")){puts(n==1?"OK version disp_size disp_screen disp_backlight disp_test_bus disp_id disp_px disp_line disp_rect disp_frect disp_text help":"ERR_ARGS");}
+else printf("error: unknown command '%s', try help\n",name);
 }
-
-static bool bus_send(const uint8_t *data, size_t count) {
-    if (!count) return true;
-    return data && spi_write_blocking(spi0, data, count) == (int)count;
-}
-
-static void bus_end(void) { cs(false); }
-
-static bool bus_command(uint8_t command, const uint8_t *data, size_t count) {
-    if (!bus_start(command)) return false;
-    bool ok = bus_send(data, count);
-    bus_end();
-    return ok;
-}
-
-static bool bus_read(uint8_t command, uint8_t *data, size_t count) {
-    if (!data || !count || !bus_start(command)) return false;
-    bool ok = spi_read_blocking(spi0, 0, data, count) == (int)count;
-    bus_end();
-    return ok;
-}
-
-static bool bus_test(void) {
-    uint8_t original = 0, current = 0;
-    if (!bus_read(0x0B, &original, 1)) return false;
-
-    const uint8_t patterns[2] = {0x48, 0xA8};
-    bool ok = true;
-    for (size_t i = 0; i < 2; ++i) {
-        if (!bus_command(0x36, &patterns[i], 1) ||
-            !bus_read(0x0B, &current, 1) || current != patterns[i]) {
-            ok = false;
-            break;
-        }
-    }
-    bool restored = bus_command(0x36, &original, 1) &&
-                    bus_read(0x0B, &current, 1) && current == original;
-    return ok && restored;
-}
-
-static bool read_id(uint16_t *id) {
-    uint8_t data[4] = {0};
-    if (!id || !bus_read(0xD3, data, sizeof(data))) return false;
-    *id = (uint16_t)(((uint16_t)data[2] << 8) | data[3]);
-    return *id != 0 && *id != 0xFFFF;
-}
-
-static void reset_panel(void) {
-    gpio_put(PIN_RESET, 1);
-    sleep_ms(10);
-    gpio_put(PIN_RESET, 0);
-    sleep_ms(20);
-    gpio_put(PIN_RESET, 1);
-    sleep_ms(150);
-}
-
-static bool start_panel(void) {
-    gpio_put(PIN_BACKLIGHT, 0);
-    reset_panel();
-
-    if (!bus_command(0x11, NULL, 0)) return false; // SLPOUT
-    sleep_ms(120);
-    const uint8_t pixel_format = 0x55;            // COLMOD, 16-bit RGB565
-    const uint8_t madctl = 0x48;                  // MADCTL
-    if (!bus_command(0x3A, &pixel_format, 1)) return false;
-    if (!bus_command(0x36, &madctl, 1)) return false;
-    if (!bus_command(0x29, NULL, 0)) return false; // DISPON
-    sleep_ms(20);
-    gpio_put(PIN_BACKLIGHT, 1);
-    return true;
-}
-
-static bool valid_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
-    return w > 0 && h > 0 && x < DISPLAY_WIDTH && y < DISPLAY_HEIGHT &&
-           (uint32_t)x + w <= DISPLAY_WIDTH && (uint32_t)y + h <= DISPLAY_HEIGHT;
-}
-
-static uint16_t to_rgb565(uint32_t color) {
-    uint16_t r = (uint16_t)((color >> 19) & 0x1F);
-    uint16_t g = (uint16_t)((color >> 10) & 0x3F);
-    uint16_t b = (uint16_t)((color >> 3) & 0x1F);
-    return (uint16_t)((r << 11) | (g << 5) | b);
-}
-
-static bool set_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
-    uint16_t x1 = (uint16_t)(x + w - 1);
-    uint16_t y1 = (uint16_t)(y + h - 1);
-    uint8_t col[4] = {(uint8_t)(x >> 8), (uint8_t)x,
-                      (uint8_t)(x1 >> 8), (uint8_t)x1};
-    uint8_t row[4] = {(uint8_t)(y >> 8), (uint8_t)y,
-                      (uint8_t)(y1 >> 8), (uint8_t)y1};
-    return bus_command(0x2A, col, sizeof(col)) &&
-           bus_command(0x2B, row, sizeof(row));
-}
-
-static bool write_area(void *context, uint16_t x, uint16_t y, uint16_t w,
-                       uint16_t h, const display_color_t *pixels,
-                       display_color_t fill_color, bool fill) {
-    (void)context;
-    if (!valid_window(x, y, w, h) || (!fill && !pixels)) return false;
-    if (!set_window(x, y, w, h)) return false;
-    if (!bus_start(0x2C)) return false; // RAMWR, CS held during data transfer
-
-    uint8_t chunk[CHUNK_PIXELS * 2];
-    uint32_t total = (uint32_t)w * h;
-    if (fill) {
-        uint16_t c = to_rgb565(fill_color);
-        for (size_t i = 0; i < CHUNK_PIXELS; ++i) {
-            chunk[2 * i] = (uint8_t)(c >> 8);
-            chunk[2 * i + 1] = (uint8_t)c;
-        }
-    }
-
-    bool ok = true;
-    for (uint32_t offset = 0; offset < total;) {
-        uint32_t count = total - offset;
-        if (count > CHUNK_PIXELS) count = CHUNK_PIXELS;
-        if (!fill) {
-            for (uint32_t i = 0; i < count; ++i) {
-                uint16_t c = to_rgb565(pixels[offset + i]);
-                chunk[2 * i] = (uint8_t)(c >> 8);
-                chunk[2 * i + 1] = (uint8_t)c;
-            }
-        }
-        if (!bus_send(chunk, count * 2)) {
-            ok = false;
-            break;
-        }
-        offset += count;
-    }
-    bus_end();
-    return ok;
-}
-
-static bool display_write(void *context, uint16_t x, uint16_t y, uint16_t w,
-                          uint16_t h, const display_color_t *pixels) {
-    return write_area(context, x, y, w, h, pixels, 0, false);
-}
-
-static bool display_fill(void *context, uint16_t x, uint16_t y,
-                         uint16_t w, uint16_t h, display_color_t color) {
-    return write_area(context, x, y, w, h, NULL, color, true);
-}
-
-static display_t display = {
-    .context = NULL,
-    .width = DISPLAY_WIDTH,
-    .height = DISPLAY_HEIGHT,
-    .write = display_write,
-    .fill = display_fill,
-};
-
-static bool screen(uint32_t color) {
-    return display.fill(display.context, 0, 0, display.width, display.height, color);
-}
-
-static bool bands(void) {
-    const uint16_t third = display.width / 3;
-    return display.fill(display.context, 0, 0, third, display.height, 0xFF0000) &&
-           display.fill(display.context, third, 0, third, display.height, 0x00FF00) &&
-           display.fill(display.context, 2 * third, 0,
-                        display.width - 2 * third, display.height, 0x0000FF);
-}
-
-static bool parse_hex_color(const char *text, uint32_t *color) {
-    if (!text || !color || strlen(text) != 8 || text[0] != '0' ||
-        (text[1] != 'x' && text[1] != 'X')) return false;
-    for (size_t i = 2; i < 8; ++i) {
-        if (!isxdigit((unsigned char)text[i])) return false;
-    }
-    *color = (uint32_t)strtoul(text + 2, NULL, 16);
-    return true;
-}
-
-// Geometry is implemented through the same display interface as screen/bands.
-static bool contains(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
-    return w > 0 && h > 0 && x < display.width && y < display.height &&
-           (uint32_t)x + w <= display.width &&
-           (uint32_t)y + h <= display.height;
-}
-
-static bool draw_frect(uint16_t x, uint16_t y, uint16_t w,
-                       uint16_t h, display_color_t color) {
-    if (!contains(x, y, w, h)) return false;
-    return display.fill(display.context, x, y, w, h, color);
-}
-
-static bool draw_px(uint16_t x, uint16_t y, display_color_t color) {
-    return draw_frect(x, y, 1, 1, color);
-}
-
-static bool draw_line(uint16_t x0, uint16_t y0, uint16_t x1,
-                      uint16_t y1, display_color_t color) {
-    // Check BOTH endpoints before writing a single pixel.
-    if (!contains(x0, y0, 1, 1) || !contains(x1, y1, 1, 1)) return false;
-    int32_t x = x0, y = y0;
-    int32_t dx = x1 >= x0 ? (int32_t)x1 - x0 : (int32_t)x0 - x1;
-    int32_t dy = y1 >= y0 ? (int32_t)y1 - y0 : (int32_t)y0 - y1;
-    int32_t sx = x0 < x1 ? 1 : -1;
-    int32_t sy = y0 < y1 ? 1 : -1;
-    int32_t err = dx - dy;
-    for (;;) {
-        if (!draw_px((uint16_t)x, (uint16_t)y, color)) return false;
-        if (x == x1 && y == y1) return true;
-        int32_t twice = 2 * err;
-        if (twice > -dy) { err -= dy; x += sx; }
-        if (twice < dx)  { err += dx; y += sy; }
-    }
-}
-
-static bool draw_rect(uint16_t x, uint16_t y, uint16_t w,
-                      uint16_t h, display_color_t color) {
-    if (!contains(x, y, w, h)) return false;
-    if (h == 1) return draw_frect(x, y, w, 1, color);
-    if (w == 1) return draw_frect(x, y, 1, h, color);
-    if (!draw_frect(x, y, w, 1, color)) return false;
-    if (!draw_frect(x, (uint16_t)(y + h - 1), w, 1, color)) return false;
-    if (h > 2) {
-        if (!draw_frect(x, (uint16_t)(y + 1), 1,
-                        (uint16_t)(h - 2), color)) return false;
-        if (!draw_frect((uint16_t)(x + w - 1), (uint16_t)(y + 1),
-                        1, (uint16_t)(h - 2), color)) return false;
-    }
-    return true;
-}
-
-// A coordinate is syntactically valid if it is an unsigned decimal uint16.
-// A syntactically valid but off-screen coordinate must yield ERR_DISPLAY.
-static bool parse_coordinate(const char *s, uint16_t *value) {
-    if (!s || !*s || !value) return false;
-    uint32_t n = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
-        if (*p < '0' || *p > '9') return false;
-        n = n * 10u + (uint32_t)(*p - '0');
-        if (n > UINT16_MAX) return false;
-    }
-    *value = (uint16_t)n;
-    return true;
-}
-
-static void handle(char *line) {
-    char *args[9];
-    size_t count = 0;
-    char *saveptr = NULL;
-    char *token = strtok_r(line, " \t", &saveptr);
-    while (token) {
-        if (count == 9) {
-            puts("ERR_ARGS");
-            fflush(stdout);
-            return;
-        }
-        args[count++] = token;
-        token = strtok_r(NULL, " \t", &saveptr);
-    }
-    if (count == 0) return;
-    const char *cmd = args[0];
-
-    if (strcmp(cmd, "version") == 0) {
-        puts(count == 1 ? "OK 431-display" : "ERR_ARGS");
-    } else if (strcmp(cmd, "disp_size") == 0) {
-        if (count != 1) puts("ERR_ARGS");
-        else printf("OK %u %u\n", display.width, display.height);
-    } else if (strcmp(cmd, "disp_screen") == 0) {
-        uint32_t color;
-        if (count != 2 || !parse_hex_color(args[1], &color)) puts("ERR_ARGS");
-        else puts(screen(color) ? "OK" : "ERR_DISPLAY");
-    } else if (strcmp(cmd, "disp_backlight") == 0) {
-        if (count != 2 || (strcmp(args[1], "0") && strcmp(args[1], "1")))
-            puts("ERR_ARGS");
-        else { gpio_put(PIN_BACKLIGHT, args[1][0] == '1'); puts("OK"); }
-    } else if (strcmp(cmd, "disp_test_bus") == 0) {
-        if (count != 1) puts("ERR_ARGS");
-        else puts(bus_test() ? "OK MADCTL 0x48 0xA8 RESTORED" : "ERR_DISPLAY");
-    } else if (strcmp(cmd, "disp_id") == 0) {
-        uint16_t id;
-        if (count != 1) puts("ERR_ARGS");
-        else if (read_id(&id)) printf("OK ID 0x%04X\n", id);
-        else puts("ERR_DISPLAY");
-    } else if (strcmp(cmd, "disp_px") == 0) {
-        uint16_t x, y;
-        uint32_t color;
-        if (count != 4 || !parse_coordinate(args[1], &x) ||
-            !parse_coordinate(args[2], &y) || !parse_hex_color(args[3], &color)) {
-            puts("ERR_ARGS");
-        } else puts(draw_px(x, y, color) ? "OK" : "ERR_DISPLAY");
-    } else if (strcmp(cmd, "disp_line") == 0 ||
-               strcmp(cmd, "disp_rect") == 0 ||
-               strcmp(cmd, "disp_frect") == 0) {
-        uint16_t a, b, c, d;
-        uint32_t color;
-        if (count != 6 || !parse_coordinate(args[1], &a) ||
-            !parse_coordinate(args[2], &b) || !parse_coordinate(args[3], &c) ||
-            !parse_coordinate(args[4], &d) || !parse_hex_color(args[5], &color)) {
-            puts("ERR_ARGS");
-        } else {
-            bool ok = false;
-            if (strcmp(cmd, "disp_line") == 0)
-                ok = draw_line(a, b, c, d, color);
-            else if (strcmp(cmd, "disp_rect") == 0)
-                ok = draw_rect(a, b, c, d, color);
-            else
-                ok = draw_frect(a, b, c, d, color);
-            puts(ok ? "OK" : "ERR_DISPLAY");
-        }
-    } else if (strcmp(cmd, "help") == 0) {
-        if (count != 1) puts("ERR_ARGS");
-        else puts("OK version disp_size disp_screen disp_backlight disp_test_bus disp_id disp_px disp_line disp_rect disp_frect help");
-    } else {
-        printf("error: unknown command '%s', try help\n", cmd);
-    }
-    fflush(stdout);
-}
-
-int main(void) {
-    stdio_init_all();
-    gpio_init(PIN_CS); gpio_set_dir(PIN_CS, GPIO_OUT); cs(false);
-    gpio_init(PIN_DC); gpio_set_dir(PIN_DC, GPIO_OUT); dc(true);
-    gpio_init(PIN_RESET); gpio_set_dir(PIN_RESET, GPIO_OUT);
-    gpio_init(PIN_BACKLIGHT); gpio_set_dir(PIN_BACKLIGHT, GPIO_OUT);
-    gpio_put(PIN_BACKLIGHT, 0);
-    spi_init(spi0, SPI_BAUD);
-    spi_set_format(spi0, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
-    gpio_set_function(PIN_MISO, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
-
-    if (start_panel()) bands();
-
-    char line[128];
-    size_t length = 0;
-    bool overflow = false;
-    while (true) {
-        int c = getchar_timeout_us(1000);
-        if (c == PICO_ERROR_TIMEOUT) continue;
-        if (c == '\r' || c == '\n') {
-            if (overflow) {
-                puts("error: command longer than 127 characters or 8 arguments");
-            } else if (length) {
-                line[length] = 0;
-                puts(line); // USB command echo used by es-book display_link.py
-                handle(line);
-            }
-            length = 0;
-            overflow = false;
-        } else if (c >= 32 && c <= 126) {
-            if (length + 1 < sizeof(line)) line[length++] = (char)c;
-            else overflow = true;
-        }
-    }
-}
+int main(void){stdio_init_all();gpio_init(P_CS);gpio_set_dir(P_CS,GPIO_OUT);cs(false);gpio_init(P_DC);gpio_set_dir(P_DC,GPIO_OUT);dc(true);gpio_init(P_RST);gpio_set_dir(P_RST,GPIO_OUT);gpio_init(P_LED);gpio_set_dir(P_LED,GPIO_OUT);gpio_put(P_LED,0);spi_init(spi0,10000000u);spi_set_format(spi0,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);gpio_set_function(P_MISO,GPIO_FUNC_SPI);gpio_set_function(P_SCK,GPIO_FUNC_SPI);gpio_set_function(P_MOSI,GPIO_FUNC_SPI);if(panel_start()){bands();intro();}char linebuf[MAX_LINE+1];size_t k=0;bool too_long=false;while(true){int ch=getchar_timeout_us(1000);if(ch==PICO_ERROR_TIMEOUT)continue;if(ch=='\n'||ch=='\r'){if(too_long){puts("error: command longer than 127 characters or 8 arguments");}else if(k){linebuf[k]=0;puts(linebuf);handle(linebuf);}fflush(stdout);k=0;too_long=false;}else if(ch>=32&&ch<=126){if(k<MAX_LINE)linebuf[k++]=(char)ch;else too_long=true;}}}
