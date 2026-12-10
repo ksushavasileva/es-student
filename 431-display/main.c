@@ -1,112 +1,263 @@
+// 4.3.2 ILI9341 display firmware for Raspberry Pi Pico (RP2040).
+// Standalone implementation compatible with the 4.3.1 starter CMakeLists.txt.
+// Wiring: SPI0 RX GP16, CS GP17, SCK GP18, TX GP19, DC GP20, RST GP21, LED GP22.
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
 #include "pico/stdlib.h"
 #include "hardware/spi.h"
 
-// Connections specified by assignment 4.3.1, SPI0, 10 MHz.
+#define DISPLAY_WIDTH  240u
+#define DISPLAY_HEIGHT 320u
+#define SPI_BAUD       10000000u
+#define CHUNK_PIXELS   64u
+
 enum {
     PIN_MISO = 16, PIN_CS = 17, PIN_SCK = 18, PIN_MOSI = 19,
     PIN_DC = 20, PIN_RESET = 21, PIN_BACKLIGHT = 22
 };
 
-static inline void cs(bool enabled) { gpio_put(PIN_CS, !enabled); }
+typedef uint32_t display_color_t; // RGB888, 0xRRGGBB
+
+typedef struct {
+    void *context;
+    uint16_t width;
+    uint16_t height;
+    bool (*write)(void *, uint16_t, uint16_t, uint16_t, uint16_t, const display_color_t *);
+    bool (*fill)(void *, uint16_t, uint16_t, uint16_t, uint16_t, display_color_t);
+} display_t;
+
+static inline void cs(bool active) { gpio_put(PIN_CS, !active); }
 static inline void dc(bool data) { gpio_put(PIN_DC, data); }
 
-static bool command(uint8_t cmd, const uint8_t *args, size_t count) {
+static bool bus_start(uint8_t command) {
     cs(true);
     dc(false);
-    bool ok = spi_write_blocking(spi0, &cmd, 1) == 1;
-    if (ok && count) {
-        dc(true);
-        ok = spi_write_blocking(spi0, args, count) == (int)count;
+    if (spi_write_blocking(spi0, &command, 1) != 1) {
+        cs(false);
+        return false;
     }
-    cs(false);
+    dc(true);
+    return true;
+}
+
+static bool bus_send(const uint8_t *data, size_t count) {
+    if (!count) return true;
+    return data && spi_write_blocking(spi0, data, count) == (int)count;
+}
+
+static void bus_end(void) { cs(false); }
+
+static bool bus_command(uint8_t command, const uint8_t *data, size_t count) {
+    if (!bus_start(command)) return false;
+    bool ok = bus_send(data, count);
+    bus_end();
     return ok;
 }
 
-static bool read_command(uint8_t cmd, uint8_t *out, size_t count) {
-    cs(true);
-    dc(false);
-    bool ok = spi_write_blocking(spi0, &cmd, 1) == 1;
-    if (ok && count) {
-        dc(true);
-        ok = spi_read_blocking(spi0, 0x00, out, count) == (int)count;
-    }
-    cs(false);
+static bool bus_read(uint8_t command, uint8_t *data, size_t count) {
+    if (!data || !count || !bus_start(command)) return false;
+    bool ok = spi_read_blocking(spi0, 0, data, count) == (int)count;
+    bus_end();
     return ok;
+}
+
+static bool bus_test(void) {
+    uint8_t original = 0, current = 0;
+    if (!bus_read(0x0B, &original, 1)) return false;
+
+    const uint8_t patterns[2] = {0x48, 0xA8};
+    bool ok = true;
+    for (size_t i = 0; i < 2; ++i) {
+        if (!bus_command(0x36, &patterns[i], 1) ||
+            !bus_read(0x0B, &current, 1) || current != patterns[i]) {
+            ok = false;
+            break;
+        }
+    }
+    bool restored = bus_command(0x36, &original, 1) &&
+                    bus_read(0x0B, &current, 1) && current == original;
+    return ok && restored;
+}
+
+static bool read_id(uint16_t *id) {
+    uint8_t data[4] = {0};
+    if (!id || !bus_read(0xD3, data, sizeof(data))) return false;
+    *id = (uint16_t)(((uint16_t)data[2] << 8) | data[3]);
+    return *id != 0 && *id != 0xFFFF;
 }
 
 static void reset_panel(void) {
+    gpio_put(PIN_RESET, 1);
+    sleep_ms(10);
     gpio_put(PIN_RESET, 0);
     sleep_ms(20);
     gpio_put(PIN_RESET, 1);
     sleep_ms(150);
 }
 
-static bool test_bus(void) {
-    uint8_t saved = 0, actual = 0;
-    bool matched = true;
-    if (!read_command(0x0B, &saved, 1)) return false;
-    const uint8_t test_values[] = {0x48, 0xA8};
-    for (size_t i = 0; i < 2; ++i) {
-        if (!command(0x36, &test_values[i], 1) ||
-            !read_command(0x0B, &actual, 1) ||
-            actual != test_values[i]) {
-            matched = false;
+static bool start_panel(void) {
+    gpio_put(PIN_BACKLIGHT, 0);
+    reset_panel();
+
+    if (!bus_command(0x11, NULL, 0)) return false; // SLPOUT
+    sleep_ms(120);
+    const uint8_t pixel_format = 0x55;            // COLMOD, 16-bit RGB565
+    const uint8_t madctl = 0x48;                  // MADCTL
+    if (!bus_command(0x3A, &pixel_format, 1)) return false;
+    if (!bus_command(0x36, &madctl, 1)) return false;
+    if (!bus_command(0x29, NULL, 0)) return false; // DISPON
+    sleep_ms(20);
+    gpio_put(PIN_BACKLIGHT, 1);
+    return true;
+}
+
+static bool valid_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    return w > 0 && h > 0 && x < DISPLAY_WIDTH && y < DISPLAY_HEIGHT &&
+           (uint32_t)x + w <= DISPLAY_WIDTH && (uint32_t)y + h <= DISPLAY_HEIGHT;
+}
+
+static uint16_t to_rgb565(uint32_t color) {
+    uint16_t r = (uint16_t)((color >> 19) & 0x1F);
+    uint16_t g = (uint16_t)((color >> 10) & 0x3F);
+    uint16_t b = (uint16_t)((color >> 3) & 0x1F);
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+static bool set_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    uint16_t x1 = (uint16_t)(x + w - 1);
+    uint16_t y1 = (uint16_t)(y + h - 1);
+    uint8_t col[4] = {(uint8_t)(x >> 8), (uint8_t)x,
+                      (uint8_t)(x1 >> 8), (uint8_t)x1};
+    uint8_t row[4] = {(uint8_t)(y >> 8), (uint8_t)y,
+                      (uint8_t)(y1 >> 8), (uint8_t)y1};
+    return bus_command(0x2A, col, sizeof(col)) &&
+           bus_command(0x2B, row, sizeof(row));
+}
+
+static bool write_area(void *context, uint16_t x, uint16_t y, uint16_t w,
+                       uint16_t h, const display_color_t *pixels,
+                       display_color_t fill_color, bool fill) {
+    (void)context;
+    if (!valid_window(x, y, w, h) || (!fill && !pixels)) return false;
+    if (!set_window(x, y, w, h)) return false;
+    if (!bus_start(0x2C)) return false; // RAMWR, CS held during data transfer
+
+    uint8_t chunk[CHUNK_PIXELS * 2];
+    uint32_t total = (uint32_t)w * h;
+    if (fill) {
+        uint16_t c = to_rgb565(fill_color);
+        for (size_t i = 0; i < CHUNK_PIXELS; ++i) {
+            chunk[2 * i] = (uint8_t)(c >> 8);
+            chunk[2 * i + 1] = (uint8_t)c;
+        }
+    }
+
+    bool ok = true;
+    for (uint32_t offset = 0; offset < total;) {
+        uint32_t count = total - offset;
+        if (count > CHUNK_PIXELS) count = CHUNK_PIXELS;
+        if (!fill) {
+            for (uint32_t i = 0; i < count; ++i) {
+                uint16_t c = to_rgb565(pixels[offset + i]);
+                chunk[2 * i] = (uint8_t)(c >> 8);
+                chunk[2 * i + 1] = (uint8_t)c;
+            }
+        }
+        if (!bus_send(chunk, count * 2)) {
+            ok = false;
             break;
         }
+        offset += count;
     }
-    // Always try to restore the original MADCTL byte.
-    bool restored = command(0x36, &saved, 1) &&
-                    read_command(0x0B, &actual, 1) && actual == saved;
-    return matched && restored;
+    bus_end();
+    return ok;
 }
 
-static bool read_id(uint16_t *id) {
-    // ILI9341 RDID4 returns a dummy byte, version, then two model bytes.
-    uint8_t data[4] = {0};
-    if (!read_command(0xD3, data, sizeof data)) return false;
-    *id = ((uint16_t)data[2] << 8) | data[3];
-    return *id != 0x0000 && *id != 0xFFFF;
+static bool display_write(void *context, uint16_t x, uint16_t y, uint16_t w,
+                          uint16_t h, const display_color_t *pixels) {
+    return write_area(context, x, y, w, h, pixels, 0, false);
 }
 
-static void run_command(char *line) {
-    // Trim CR/LF and surrounding whitespace.
-    size_t n = strlen(line);
-    while (n && (line[n-1] == '\r' || line[n-1] == '\n' || line[n-1] == ' '))
-        line[--n] = 0;
+static bool display_fill(void *context, uint16_t x, uint16_t y,
+                         uint16_t w, uint16_t h, display_color_t color) {
+    return write_area(context, x, y, w, h, NULL, color, true);
+}
+
+static display_t display = {
+    .context = NULL,
+    .width = DISPLAY_WIDTH,
+    .height = DISPLAY_HEIGHT,
+    .write = display_write,
+    .fill = display_fill,
+};
+
+static bool screen(uint32_t color) {
+    return display.fill(display.context, 0, 0, display.width, display.height, color);
+}
+
+static bool bands(void) {
+    const uint16_t third = display.width / 3;
+    return display.fill(display.context, 0, 0, third, display.height, 0xFF0000) &&
+           display.fill(display.context, third, 0, third, display.height, 0x00FF00) &&
+           display.fill(display.context, 2 * third, 0,
+                        display.width - 2 * third, display.height, 0x0000FF);
+}
+
+static bool parse_hex_color(const char *text, uint32_t *color) {
+    if (!text || !color || strlen(text) != 8 || text[0] != '0' ||
+        (text[1] != 'x' && text[1] != 'X')) return false;
+    for (size_t i = 2; i < 8; ++i) {
+        if (!isxdigit((unsigned char)text[i])) return false;
+    }
+    *color = (uint32_t)strtoul(text + 2, NULL, 16);
+    return true;
+}
+
+static void handle(char *line) {
     char *start = line;
     while (*start == ' ' || *start == '\t') ++start;
-    if (!*start) return;
+    size_t n = strlen(start);
+    while (n && (start[n-1] == ' ' || start[n-1] == '\t')) start[--n] = 0;
+    if (!n) return;
 
-    char *space = strchr(start, ' ');
-    char *arg = NULL;
-    if (space) {
-        *space++ = '\0';
-        while (*space == ' ') ++space;
-        arg = space;
+    char *arg = strchr(start, ' ');
+    if (!arg) arg = strchr(start, '\t');
+    if (arg) {
+        *arg++ = 0;
+        while (*arg == ' ' || *arg == '\t') ++arg;
+        if (!*arg) arg = NULL;
     }
-    if (strcmp(start, "disp_backlight") == 0) {
-        if (!arg || (strcmp(arg, "0") && strcmp(arg, "1"))) {
-            puts("ERR_ARGS");
-        } else {
-            gpio_put(PIN_BACKLIGHT, arg[0] == '1');
-            puts("OK");
-        }
+
+    if (strcmp(start, "version") == 0) {
+        puts(!arg ? "OK 431-display" : "ERR_ARGS");
+    } else if (strcmp(start, "disp_size") == 0) {
+        if (arg) puts("ERR_ARGS");
+        else printf("OK %u %u\n", display.width, display.height);
+    } else if (strcmp(start, "disp_screen") == 0) {
+        uint32_t color;
+        if (!parse_hex_color(arg, &color)) puts("ERR_ARGS");
+        else puts(screen(color) ? "OK" : "ERR_DISPLAY");
+    } else if (strcmp(start, "disp_backlight") == 0) {
+        if (!arg || (strcmp(arg, "0") && strcmp(arg, "1"))) puts("ERR_ARGS");
+        else { gpio_put(PIN_BACKLIGHT, arg[0] == '1'); puts("OK"); }
     } else if (strcmp(start, "disp_test_bus") == 0) {
-        if (arg && *arg) puts("ERR_ARGS");
-        else if (test_bus()) puts("OK MADCTL 0x48 0xA8 RESTORED");
-        else puts("ERR_DISPLAY");
+        if (arg) puts("ERR_ARGS");
+        else puts(bus_test() ? "OK MADCTL 0x48 0xA8 RESTORED" : "ERR_DISPLAY");
     } else if (strcmp(start, "disp_id") == 0) {
         uint16_t id;
-        if (arg && *arg) puts("ERR_ARGS");
-        else if (read_id(&id)) printf("OK 0x%04X\n", id);
+        if (arg) puts("ERR_ARGS");
+        else if (read_id(&id)) printf("OK ID 0x%04X\n", id);
         else puts("ERR_DISPLAY");
+    } else if (strcmp(start, "help") == 0) {
+        if (arg) puts("ERR_ARGS");
+        else puts("OK version disp_size disp_screen disp_backlight disp_test_bus disp_id help");
     } else {
-        puts("ERR_ARGS");
+        printf("error: unknown command '%s', try help\n", start);
     }
     fflush(stdout);
 }
@@ -118,28 +269,33 @@ int main(void) {
     gpio_init(PIN_RESET); gpio_set_dir(PIN_RESET, GPIO_OUT);
     gpio_init(PIN_BACKLIGHT); gpio_set_dir(PIN_BACKLIGHT, GPIO_OUT);
     gpio_put(PIN_BACKLIGHT, 0);
-    spi_init(spi0, 10 * 1000 * 1000);
+    spi_init(spi0, SPI_BAUD);
     spi_set_format(spi0, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
     gpio_set_function(PIN_MISO, GPIO_FUNC_SPI);
     gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
     gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
-    reset_panel();
+
+    if (start_panel()) bands();
 
     char line[128];
-    size_t len = 0;
+    size_t length = 0;
+    bool overflow = false;
     while (true) {
         int c = getchar_timeout_us(1000);
         if (c == PICO_ERROR_TIMEOUT) continue;
-        if (c == '\n' || c == '\r') {
-            if (len) {
-                line[len] = '\0';
-                puts(line); // Protocol command echo.
-                run_command(line);
-                len = 0;
+        if (c == '\r' || c == '\n') {
+            if (overflow) {
+                puts("error: command longer than 127 characters or 8 arguments");
+            } else if (length) {
+                line[length] = 0;
+                puts(line); // USB command echo used by es-book display_link.py
+                handle(line);
             }
+            length = 0;
+            overflow = false;
         } else if (c >= 32 && c <= 126) {
-            if (len < sizeof(line) - 1) line[len++] = (char)c;
-            else len = 0;
+            if (length + 1 < sizeof(line)) line[length++] = (char)c;
+            else overflow = true;
         }
     }
 }
