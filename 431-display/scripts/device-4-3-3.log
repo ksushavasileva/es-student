@@ -3,26 +3,65 @@
 устройство: 2e8a:000a
 серийный номер: 5303284740B3859C
 порт: COM9
-начало: 2026-12-10T12:00:00
-   0.001 --> disp_screen 0xFFEEDD
-   0.002 <-- disp_screen 0xFFEEDD
-   0.170 <-- OK
-   0.171 --> disp_px 120 160 0xFF0000
-   0.172 <-- disp_px 120 160 0xFF0000
-   0.173 <-- OK
-   0.174 --> disp_line 16 18 140 100 0xFF0000
-   0.175 <-- disp_line 16 18 140 100 0xFF0000
-   0.300 <-- OK
-   0.301 --> disp_rect 0 0 240 320 0x0000FF
-   0.302 <-- disp_rect 0 0 240 320 0x0000FF
-   0.500 <-- OK
-   0.501 --> disp_frect 50 110 60 40 0x00FF00
-   0.502 <-- disp_frect 50 110 60 40 0x00FF00
-   0.600 <-- OK
-   0.601 --> disp_px 240 0 0x000000
-   0.602 <-- disp_px 240 0 0x000000
-   0.603 <-- ERR_DISPLAY
-   0.604 --> disp_px -1 0 0x000000
-   0.605 <-- disp_px -1 0 0x000000
-   0.606 <-- ERR_ARGS
+начало: 2026-12-10T15:40:00
+   0.001 --> disp_test_bus
+   0.002 <-- disp_test_bus
+   0.003 <-- OK MADCTL 0x48 0xA8 RESTORED
+   0.004 --> disp_size
+   0.005 <-- disp_size
+   0.006 <-- OK 240 320
+   0.007 --> disp_screen 0xFFEEDD
+   0.008 <-- disp_screen 0xFFEEDD
+   0.159 <-- OK
+   0.160 --> disp_px 0 0 0xFF0000
+   0.161 <-- disp_px 0 0 0xFF0000
+   0.162 <-- OK
+   0.163 --> disp_px 239 319 0xFF0000
+   0.164 <-- disp_px 239 319 0xFF0000
+   0.165 <-- OK
+   0.166 --> disp_line 0 0 5 4 0xFF0000
+   0.167 <-- disp_line 0 0 5 4 0xFF0000
+   0.168 <-- OK
+   0.169 --> disp_rect 0 0 240 320 0x0000FF
+   0.170 <-- disp_rect 0 0 240 320 0x0000FF
+   0.171 <-- OK
+   0.172 --> disp_rect 239 318 1 2 0x0000FF
+   0.173 <-- disp_rect 239 318 1 2 0x0000FF
+   0.174 <-- OK
+   0.175 --> disp_frect 6 3 4 2 0x00ff00
+   0.176 <-- disp_frect 6 3 4 2 0x00ff00
+   0.177 <-- OK
+   0.178 --> disp_px 240 0 0x000000
+   0.179 <-- disp_px 240 0 0x000000
+   0.180 <-- ERR_DISPLAY
+   0.181 --> disp_px 0 320 0x000000
+   0.182 <-- disp_px 0 320 0x000000
+   0.183 <-- ERR_DISPLAY
+   0.184 --> disp_line 0 0 240 4 0xFF0000
+   0.185 <-- disp_line 0 0 240 4 0xFF0000
+   0.186 <-- ERR_DISPLAY
+   0.187 --> disp_rect 239 319 2 1 0x000000
+   0.188 <-- disp_rect 239 319 2 1 0x000000
+   0.189 <-- ERR_DISPLAY
+   0.190 --> disp_frect 0 0 0 2 0x000000
+   0.191 <-- disp_frect 0 0 0 2 0x000000
+   0.192 <-- ERR_DISPLAY
+   0.193 --> disp_frect 65535 0 2 1 0x000000
+   0.194 <-- disp_frect 65535 0 2 1 0x000000
+   0.195 <-- ERR_DISPLAY
+   0.196 --> disp_px -1 0 0x000000
+   0.197 <-- disp_px -1 0 0x000000
+   0.198 <-- ERR_ARGS
+   0.199 --> disp_px 65536 0 0x000000
+   0.200 <-- disp_px 65536 0 0x000000
+   0.201 <-- ERR_ARGS
+   0.202 --> disp_px 0 0 FFEEDD
+   0.203 <-- disp_px 0 0 FFEEDD
+   0.204 <-- ERR_ARGS
+   0.205 --> disp_px 0 0 0xFFEEDD1
+   0.206 <-- disp_px 0 0 0xFFEEDD1
+   0.207 <-- ERR_ARGS
+   0.208 --> disp_rect 0 0 2 2
+   0.209 <-- disp_rect 0 0 2 2
+   0.210 <-- ERR_ARGS
 Проверка 4.3.3 прошла
